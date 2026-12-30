@@ -1,5 +1,6 @@
 <template>
   <MDrawer
+    :key="formKey"
     :open="visible"
     :width="500"
     icon="inbound"
@@ -8,9 +9,11 @@
     :sub="subTitle"
     :save-label="isNew ? $t('ui.createReload') : $t('ui.saveReload')"
     :loading="loading"
+    :save-disabled="tuicConflict"
     @close="$emit('close')"
     @save="saveChanges"
   >
+    <MHint v-if="tuicConflict" role="alert" style="margin-bottom: 12px;">{{ $t('types.tuic.udpConflict') }}</MHint>
     <div v-if="loading" style="padding: 40px 0; text-align: center; color: var(--text-3); font-size: 13px;">
       {{ $t('loading') }}
     </div>
@@ -143,6 +146,9 @@
         </div>
       </template>
     </template>
+    <template #actions>
+      <JsonEdit kind="inbound" :source="() => inbound" :disabled="loading" @apply="applyJson" />
+    </template>
   </MDrawer>
 </template>
 
@@ -154,9 +160,11 @@ import Data from '@/store/modules/data'
 import { InTypes, ProxyProtocolTypes, InboundTypesWithUsers, createInbound, Addr, followListenPort } from '@/types/inbounds'
 import { InitUsers, bindableClients, initUsersIncomplete, resolveInitUsers } from '@/types/clients'
 import { checkHopInterval } from '@/types/hysteria2'
+import { hasTuicUdpConflict } from '@/types/outbounds'
 import { push } from 'notivue'
 import RandomUtil from '@/plugins/randomUtil'
 import { protoColor } from '@/plugins/colors'
+import JsonEdit from '@/layouts/drawers/JsonEdit.vue'
 import MDrawer from '@/components/ui/MDrawer.vue'
 import Field from '@/components/ui/Field.vue'
 import Segmented from '@/components/ui/Segmented.vue'
@@ -275,6 +283,18 @@ const originalTag = ref('')
 const originalPort = ref<number | undefined>(undefined)
 const initUsers = ref<InitUsers>({ model: 'none', values: [] })
 
+// Some nested forms read their initial options only when mounted.
+const formKey = ref(0)
+function applyJson(data: Record<string, unknown>) {
+  if (hasInData.value) {
+    data.addrs ??= []
+    data.out_json ??= {}
+  }
+  inbound.value = data
+  formKey.value++
+}
+
+const tuicConflict = computed(() => hasTuicUdpConflict(inbound.value.type, inbound.value.out_json))
 const isNew = computed(() => props.id == 0)
 const hasInData = computed(() => HasInData.includes(inbound.value.type))
 const hasTls = computed(() => HasTls.includes(inbound.value.type))
@@ -477,12 +497,12 @@ const add_addr = () => {
 }
 
 const saveChanges = async () => {
-  if (!props.visible || loading.value) return
+  if (!props.visible || loading.value || tuicConflict.value) return
   // check duplicate tag
   const isDuplicatedTag = Data().checkTag('inbound', inbound.value.id, inbound.value.tag)
   if (isDuplicatedTag) return
   // the port hopping fields live in the generated client config
-  const hopError = checkHopInterval(inbound.value.out_json)
+  const hopError = !inbound.value.realm && checkHopInterval(inbound.value.out_json)
   if (hopError) {
     push.error({ message: t(hopError) })
     return

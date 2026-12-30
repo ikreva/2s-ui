@@ -1,6 +1,4 @@
 export interface Dns {
-  servers: DnsServer[]
-  rules: dnsRule[]
   final?: string
   strategy?: string
   // How long a query may take before it is given up on.
@@ -10,7 +8,7 @@ export interface Dns {
   cache_capacity?: number,
   // Answer from an expired cache entry while the refresh runs, rather than
   // making the client wait for it.
-  optimistic?: {
+  optimistic?: boolean | {
     enabled?: boolean
     timeout?: string
   },
@@ -141,7 +139,7 @@ export interface logicalDnsRule extends generalDnsRule {
 export interface dnsRule extends generalDnsRule {
   inbound?: string[]
   ip_version?: 4 | 6
-  query_type?: string[]
+  query_type?: string | number | (string | number)[]
   query_client_subnet?: string[]
   query_dnssec?: boolean
   preferred_by?: string[]
@@ -156,7 +154,7 @@ export interface dnsRule extends generalDnsRule {
   response_answer?: string[]
   response_ns?: string[]
   response_extra?: string[]
-  network?: string[]
+  network?: string | string[]
   auth_user?: string[]
   protocol?: string[]
   domain?: string[]

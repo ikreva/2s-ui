@@ -1,44 +1,44 @@
 <template>
   <DnsServerDrawer
     :open="dnsDrawer.open"
+    :busy="busy"
     :index="dnsDrawer.index"
     :data="dnsDrawer.data"
-    :ts-tags="tsTags"
+    :endpoint-tags="endpointTags"
     :rslvd-tags="rslvdTags"
-    :ocv-tags="ocvTags"
-    @close="dnsDrawer.open = false"
+    @close="!busy && (dnsDrawer.open = false)"
     @save="saveDnsDrawer"
   />
   <DnsRuleDrawer
-    :open="dnsRuleDrawer.open"
-    :index="dnsRuleDrawer.index"
-    :data="dnsRuleDrawer.data"
+    :open="ruleDrawer.open"
+    :name="ruleDrawer.name"
+    :busy="busy"
+    :index="ruleDrawer.index"
+    :data="ruleDrawer.data"
     :clients="clients"
     :in-tags="inboundTags"
     :server-tags="dnsServerTags"
     :rule-sets="ruleSets"
-    @close="dnsRuleDrawer.open = false"
-    @save="saveDnsRuleDrawer"
+    @close="ruleDrawer.open = false"
+    @save="saveRuleDrawer"
   />
 
   <!-- delete confirmation -->
-  <DeleteConfirm :open="del.open" @close="del.open = false" @confirm="confirmDelete" />
+  <DeleteConfirm :open="!!deletion" :loading="busy" @close="!busy && (deletion = undefined)" @confirm="confirmRemove" />
 
   <div class="page-stack-lg fade-up">
     <!-- ===================== toolbar ===================== -->
-    <div v-if="!failed" class="toolbar" style="justify-content: center;">
+    <div v-if="ready" :inert="busy || loading" class="toolbar" style="justify-content: center;">
       <Btn variant="primary" sm @click="showDnsDrawer(-1)">
         <Ico name="plus" :size="15" /> {{ $t('ui.addDnsServer') }}
       </Btn>
-      <Btn variant="primary" sm @click="showDnsRuleDrawer(-1)">
+      <Btn variant="primary" sm @click="showRuleDrawer(-1)">
         <Ico name="plus" :size="15" /> {{ $t('ui.addDnsRule') }}
-      </Btn>
-      <Btn :variant="unchanged ? 'ghost' : 'primary'" sm :loading="loading" :disabled="unchanged || conflicts.length > 0" @click="saveConfig">
-        <Ico name="check" :size="15" /> {{ $t('actions.save') }}
       </Btn>
     </div>
 
     <ConfigConflict :fields="conflicts" @resolve="resolveConflict" />
+    <MHint v-if="optimisticConflict" role="alert">{{ $t('dns.optimisticConflict') }}</MHint>
 
     <!-- No config arrived: say why instead of leaving a blank page under a
          spinning save button. -->
@@ -83,16 +83,21 @@
             <CheckLabel v-model="optimistic" :label="$t('dns.optimistic')" />
             <CheckLabel v-model="reverseMapping" :label="$t('dns.reverseMapping')" />
           </div>
+          <div class="toolbar" style="justify-content: flex-end; margin-top: 16px;">
+            <Btn :variant="unchanged ? 'ghost' : 'primary'" sm :loading="loading" :disabled="busy || unchanged || conflicts.length > 0 || optimisticConflict" @click="saveConfig">
+              <Ico name="check" :size="15" /> {{ $t('actions.save') }}
+            </Btn>
+          </div>
         </div>
       </div>
 
       <!-- ===================== dns servers ===================== -->
       <div>
         <SectionLabel>{{ $t('ui.dnsServers') }}</SectionLabel>
-        <div class="entity-grid" style="margin-top: 10px;">
+        <div class="entity-grid" style="margin-top: 10px;" :inert="busy || loading">
           <EntityCard
             v-for="(item, index) in dnsServers"
-            :key="index"
+            :key="item.id"
             :title="item.tag"
             :type="item.type"
             :color="dnsColor(item.type)"
@@ -109,7 +114,7 @@
           >
             <template #actions>
               <CardBtn icon="edit" :title="$t('actions.edit')" @click="showDnsDrawer(index)" />
-              <CardBtn icon="trash" border danger :title="$t('actions.del')" @click="askDelete('server', index)" />
+              <CardBtn icon="trash" border danger :title="$t('actions.del')" @click="remove(item, 'dnsservers')" />
             </template>
           </EntityCard>
         </div>
@@ -118,41 +123,11 @@
       <!-- ===================== dns rules ===================== -->
       <div>
         <SectionLabel>{{ $t('ui.dnsRules') }}</SectionLabel>
-        <div class="entity-grid" style="margin-top: 10px;">
-          <div
-            v-for="(item, index) in dnsRules"
-            :key="index"
-            style="display: flex;"
-            draggable="true"
-            @dragstart="onDragStart(index)"
-            @dragend="onDragEnd"
-            @dragover.prevent
-            @drop="onDrop(index)"
-          >
-            <RuleCard
-              style="flex: 1;"
-              :n="index + 1"
-              :logical="item.type === 'logical'"
-              :mode="item.mode"
-              :action="item.action || 'route'"
-              :target-key="$t('dns.server')"
-              :target="item.server"
-              :rules="matcherCount(item)"
-              :invert="item.invert ?? false"
-            >
-              <template #actions>
-                <CardBtn icon="edit" :title="$t('actions.edit')" @click="showDnsRuleDrawer(index)" />
-                <button type="button" class="mv-btn" :disabled="index === 0" @click="moveRule(index, -1)">
-                  <Ico name="chevronDown" :size="16" style="transform: rotate(180deg);" />
-                </button>
-                <button type="button" class="mv-btn" :disabled="index === dnsRules.length - 1" @click="moveRule(index, 1)">
-                  <Ico name="chevronDown" :size="16" />
-                </button>
-                <CardBtn icon="trash" border danger :title="$t('actions.del')" @click="askDelete('rule', index)" />
-              </template>
-            </RuleCard>
-          </div>
-        </div>
+        <RuleTable
+          dns
+          :rows="rules" :busy="busy || loading"
+          @edit="showRuleDrawer" @remove="remove" @sort="sort" @toggle="toggle"
+        />
       </div>
     </template>
   </div>
@@ -164,11 +139,11 @@ import { computed, ref } from 'vue'
 import Data from '@/store/modules/data'
 import DnsServerDrawer from '@/layouts/drawers/dns/DnsServerDrawer.vue'
 import DnsRuleDrawer from '@/layouts/drawers/dns/DnsRuleDrawer.vue'
-import { actionDnsRuleKeys, dnsRule } from '@/types/dns'
 import { useConfigDraft } from '@/plugins/useConfigDraft'
 import ConfigConflict from '@/components/ConfigConflict.vue'
-import { useReorder } from '@/plugins/useReorder'
+import { useRoutingRows } from '@/plugins/useRoutingRows'
 import { dnsColor } from '@/plugins/colors'
+import MHint from '@/components/ui/MHint.vue'
 import Btn from '@/components/ui/Btn.vue'
 import Ico from '@/components/ui/Ico.vue'
 import DeleteConfirm from '@/components/ui/DeleteConfirm.vue'
@@ -176,21 +151,21 @@ import Field from '@/components/ui/Field.vue'
 import CheckLabel from '@/components/ui/CheckLabel.vue'
 import SectionLabel from '@/components/ui/SectionLabel.vue'
 import EntityCard from '@/components/ui/EntityCard.vue'
-import RuleCard from '@/components/ui/RuleCard.vue'
+import RuleTable from '@/components/RuleTable.vue'
 import CardBtn from '@/components/ui/CardBtn.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 
+const { rows: rules, busy, write, ruleDrawer, showRuleDrawer, saveRuleDrawer, deletion, remove, confirmRemove, toggle, sort } =
+  useRoutingRows('dnsrules', Data())
+
 const { appConfig, loading, ready, failed, unchanged, conflicts, resolveConflict, saveConfig } =
-  useConfigDraft(Data(), 'dns', () => dnsDrawer.value.open || dnsRuleDrawer.value.open || del.value.open)
+  useConfigDraft(Data(), 'dns', () => dnsDrawer.value.open || ruleDrawer.value.open || !!deletion.value)
 
-const tsTags = computed((): string[] => {
-  return Data().endpoints?.filter((e: any) => e.type == 'tailscale').map((e: any) => e.tag)
+// Each resolver can only use the endpoint type it was built for.
+const endpointTags = computed(() => {
+  const tags = (type: string) => Data().endpoints.filter(e => e.type === type).map(e => e.tag)
+  return { tailscale: tags('tailscale'), openconnect: tags('openconnect'), openvpn: tags('openvpn-client') }
 })
-
-// OpenConnect and OpenVPN DNS servers name the endpoint whose pushed
-// resolvers they use, the same way the tailscale one does.
-const ocvTags = computed((): string[] =>
-  Data().endpoints?.filter((o: any) => ['openconnect', 'openvpn-client'].includes(o.type))?.map((o: any) => o.tag) ?? [])
 
 const rslvdTags = computed((): string[] => {
   return Data().services?.filter((e: any) => e.type == 'resolved').map((e: any) => e.tag)
@@ -202,13 +177,8 @@ const inboundTags = computed((): string[] => Data().inboundTags)
 
 const dns = computed((): any => appConfig.value.dns)
 
-const dnsServers = computed((): any[] => dns.value?.servers ?? [])
-
-const dnsServerTags = computed((): string[] => {
-  return dns.value?.servers?.filter((s: any) => s.tag && s.tag != '')?.map((s: any) => s.tag) ?? []
-})
-
-const dnsRules = computed((): any[] => dns.value?.rules ?? [])
+const dnsServers = computed(() => Data().dnsservers)
+const dnsServerTags = computed((): string[] => dnsServers.value.map(server => server.tag).filter(Boolean))
 
 const ruleSets = computed((): string[] => {
   return appConfig.value?.route?.rule_set?.map((r: any) => r.tag) ?? []
@@ -274,61 +244,37 @@ const dnsTimeout = computed({
 // Switching it on writes only the flag; the timeout stays absent until it is
 // typed, because sing-box rejects "" for a duration.
 const optimistic = computed({
-  get: (): boolean => dns.value?.optimistic?.enabled === true,
+  get: (): boolean => dns.value?.optimistic === true || dns.value?.optimistic?.enabled === true,
   set: (v: boolean) => {
     if (v) dns.value.optimistic = { enabled: true }
     else delete dns.value.optimistic
   },
 })
 
+const optimisticConflict = computed(() => optimistic.value && (disableCache.value || disableExpire.value))
+
 const optimisticTimeout = computed({
   get: (): string => dns.value?.optimistic?.timeout ?? '',
   set: (v: string) => {
     const trimmed = (v ?? '').trim()
+    if (dns.value.optimistic === true) dns.value.optimistic = { enabled: true }
     if (trimmed) dns.value.optimistic.timeout = trimmed
     else delete dns.value.optimistic.timeout
   },
 })
 
 /* ---------------- dns server / rule drawers ---------------- */
-const matcherCount = (item: any): number =>
-  item.rules ? item.rules.length : Object.keys(item).filter((r) => r !== 'type' && !actionDnsRuleKeys.includes(r)).length
-
-const dnsDrawer = ref({ open: false, index: -1, data: '' })
-const showDnsDrawer = (index: number) => {
-  dnsDrawer.value.index = index
-  dnsDrawer.value.data = index == -1 ? '' : JSON.stringify(dns.value.servers[index])
-  dnsDrawer.value.open = true
+const dnsDrawer = ref({ open: false, index: -1, data: '', id: 0, stamp: '' })
+function showDnsDrawer(index: number) {
+  if (busy.value) return
+  const server = dnsServers.value[index]
+  dnsDrawer.value = {
+    open: true, index, data: server ? JSON.stringify(server) : '',
+    id: server?.id ?? 0, stamp: server?.stamp ?? '',
+  }
 }
-const saveDnsDrawer = (data: any) => {
-  if (dnsDrawer.value.index == -1) dns.value.servers.push(data)
-  else dns.value.servers[dnsDrawer.value.index] = data
-  dnsDrawer.value.open = false
+async function saveDnsDrawer(data: object) {
+  const { id, stamp } = dnsDrawer.value
+  if (await write('dnsservers', id ? 'edit' : 'new', { ...data, id, stamp })) dnsDrawer.value.open = false
 }
-
-const dnsRuleDrawer = ref({ open: false, index: -1, data: '' })
-const showDnsRuleDrawer = (index: number) => {
-  dnsRuleDrawer.value.index = index
-  dnsRuleDrawer.value.data = index == -1 ? '' : JSON.stringify(dnsRules.value[index])
-  dnsRuleDrawer.value.open = true
-}
-const saveDnsRuleDrawer = (data: dnsRule) => {
-  if (dnsRuleDrawer.value.index == -1) dnsRules.value.push(data)
-  else dnsRules.value[dnsRuleDrawer.value.index] = data
-  dnsRuleDrawer.value.open = false
-}
-
-/* ---------------- delete confirmation ---------------- */
-const del = ref<{ open: boolean; kind: 'server' | 'rule'; index: number }>({ open: false, kind: 'server', index: -1 })
-const askDelete = (kind: 'server' | 'rule', index: number) => {
-  del.value = { open: true, kind, index }
-}
-const confirmDelete = () => {
-  if (del.value.kind === 'server') dns.value.servers.splice(del.value.index, 1)
-  else dnsRules.value.splice(del.value.index, 1)
-  del.value.open = false
-}
-
-/* ---------------- ordering (drag & drop + move buttons) ---------------- */
-const { onDragStart, onDragEnd, onDrop, move: moveRule } = useReorder(() => dnsRules.value)
 </script>

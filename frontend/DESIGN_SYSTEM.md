@@ -131,7 +131,7 @@ src/
 |---|---|---|---|
 | `DPanel` | `title` `sub?` `pad=20` | `right` default | 面板卡(标题行 + 右槽 + 内容);`pad=0` 用于信息行列表 |
 | `EntityCard` | `title` `type?` `color?` `icon?` `rows:EntityRow[]` | `chip` `actions` | 实体卡(Outbounds/Services/TLS…);`rows` = `{k,v,mono?,color?}[]`;`#actions` 放 `CardBtn` |
-| `RuleCard` | `n` `logical?` `mode?` `action` `targetKey` `target?` `rules` `invert?` | `actions` | 编号规则卡(Rules/DNS),`@edit`/`@del` |
+| `RuleTable` | `rows` `dns?` `busy` | — | `components/RuleTable.vue` · `@edit` / `@remove` / `@sort` / `@toggle` |
 | `SettingsGroup` | `title?` `desc?` | default | Settings 卡片容器 |
 | `SRow` | `label` `hint?` | default | Settings 行(左标签 + 右控件,移动端纵排) |
 | `ToggleRow` | `modelValue` `label` `desc?` | — | Settings 开关行 |
@@ -160,7 +160,7 @@ src/
 
 | 组件 | Props | Emits | Slots | 说明 |
 |---|---|---|---|---|
-| `MDrawer` | `open` `icon?` `color?` `title?` `sub?` `saveLabel?` `width=500` `loading?` | `close` `save` | default | **实体编辑弹窗**:带图标头 + Cancel/Save 脚;每次打开自动 remount 内容 |
+| `MDrawer` | `open` `icon?` `color?` `title?` `sub?` `saveLabel?` `width=500` `loading?` `saveDisabled?` | `close` `save` | default, actions（底部附加操作） | **实体编辑弹窗**:带图标头 + Cancel/Save 脚;每次打开自动 remount 内容 |
 | `Drawer` | `open` `width=460` | `close` | `title` default `footer` | 通用弹窗外壳(自定义头/脚时用） |
 | `Modal` | `open` `title?` `width=720` | `close` | default `footer` | 居中模态 |
 | `DeleteConfirm` | `open` `loading?` | `close` `confirm` | — | 删除确认框(9 个列表页共用):标题/正文/危险色全部内置,只接状态。本地删除(Rules/Dns)不传 `loading` |

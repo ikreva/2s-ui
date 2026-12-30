@@ -1,15 +1,22 @@
 <template>
   <MDrawer
     :open="open"
+    :loading="busy"
     icon="rules"
     color="var(--amber)"
     :title="isNew ? $t('ui.ruleNew') : $t('ui.ruleEdit') + ' #' + (index + 1)"
     :sub="$t('ui.ruleSub')"
     :save-label="isNew ? $t('ui.create') : $t('actions.save')"
     :width="520"
-    @close="$emit('close')"
+    @close="!busy && $emit('close')"
     @save="saveChanges"
   >
+    <Field :label="$t('rule.name')">
+      <input class="input" v-model="ruleName" />
+    </Field>
+    <MHint v-if="preserved.length" style="margin-bottom: 12px;">
+      {{ $t('rule.preserved') }} <bdi class="mono">{{ preserved.join(', ') }}</bdi>
+    </MHint>
     <!-- simple / logical -->
     <Segmented v-model="modeSeg" block :options="[['simple', $t('rule.simple')], ['logical', $t('rule.logical')]]" />
 
@@ -57,6 +64,10 @@
       <div style="display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 15px;">
         <SwitchLabel :label="$t('rule.udpDisableDomainUnmapping')" :model-value="!!form.udp_disable_domain_unmapping" @update:model-value="form.udp_disable_domain_unmapping = $event" />
         <SwitchLabel :label="$t('rule.udpConnect')" :model-value="!!form.udp_connect" @update:model-value="form.udp_connect = $event" />
+      </div>
+    </template>
+    <template v-if="form.action === 'route' || form.action === 'route-options'">
+      <div style="display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 15px;">
         <SwitchLabel :label="$t('rule.tlsFragment')" :model-value="!!form.tls_fragment" @update:model-value="form.tls_fragment = $event" />
         <SwitchLabel :label="$t('rule.tlsRecordFragment')" :model-value="!!form.tls_record_fragment" @update:model-value="form.tls_record_fragment = $event" />
       </div>
@@ -86,7 +97,7 @@
     <template v-if="form.action === 'sniff'">
       <ChipSelect
         :label="$t('rule.sniffer')"
-        :model-value="form.sniffer ?? []"
+        :model-value="asList(form.sniffer)"
         :options="sniffers"
         style="margin-bottom: 15px;"
         @update:model-value="form.sniffer = $event"
@@ -107,6 +118,19 @@
         <Field :label="$t('dns.server')">
           <input class="input mono" v-model="form.server" />
         </Field>
+        <Field :label="$t('rule.timeout')">
+          <input class="input mono" placeholder="10s" v-model="form.timeout" />
+        </Field>
+        <Field :label="$t('dns.rule.action.rewriteTtl')">
+          <input class="input mono" type="number" min="0" v-model.number="form.rewrite_ttl" />
+        </Field>
+      </div>
+      <Field :label="$t('dns.rule.action.clientSubnet')">
+        <input class="input mono" v-model="form.client_subnet" />
+      </Field>
+      <div style="display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 15px;">
+        <SwitchLabel :label="$t('dns.disableCache')" :model-value="!!form.disable_cache" @update:model-value="form.disable_cache = $event" />
+        <SwitchLabel :label="$t('dns.rule.action.disableOptimisticCache')" :model-value="!!form.disable_optimistic_cache" @update:model-value="form.disable_optimistic_cache = $event" />
       </div>
     </template>
 
@@ -138,7 +162,7 @@
           <!-- value control by kind -->
           <ChipSelect
             v-if="kindOf(k) === 'tags' || kindOf(k) === 'multi'"
-            :model-value="r[k] ?? []"
+            :model-value="asList(r[k])"
             :options="optionsFor(k)"
             @update:model-value="r[k] = $event"
           />
@@ -177,12 +201,16 @@
 
     <!-- invert -->
     <MSwitchRow :label="$t('rule.invert')" :model-value="!!form.invert" @update:model-value="form.invert = $event" />
+    <template #actions>
+      <JsonEdit :disabled="busy" kind="rule" :source="buildRule" @apply="applyJson" />
+    </template>
   </MDrawer>
 </template>
 
 <script lang="ts" setup>
 import Select from '@/components/ui/Select.vue'
 import { computed, ref, watch } from 'vue'
+import JsonEdit from '@/layouts/drawers/JsonEdit.vue'
 import MDrawer from '@/components/ui/MDrawer.vue'
 import Segmented from '@/components/ui/Segmented.vue'
 import Field from '@/components/ui/Field.vue'
@@ -194,11 +222,13 @@ import SwitchLabel from '@/components/ui/SwitchLabel.vue'
 import SectionLabel from '@/components/ui/SectionLabel.vue'
 import MSwitchRow from '@/components/ui/MSwitchRow.vue'
 import MHint from '@/components/ui/MHint.vue'
-import { rule, actionKeys } from '@/types/rules'
-import { ruleOptions } from '@/plugins/ruleOptions'
+import { actionKeys } from '@/types/rules'
+import { asList, ruleForm, ruleOptions } from '@/plugins/ruleOptions'
 
 const props = defineProps<{
   open: boolean
+  busy?: boolean
+  name?: string
   index: number
   data: string
   clients: string[]
@@ -206,7 +236,7 @@ const props = defineProps<{
   outTags: string[]
   rsTags: string[]
 }>()
-const emit = defineEmits<{ close: []; save: [data: any] }>()
+const emit = defineEmits<{ close: []; save: [data: any, name: string] }>()
 
 const isNew = computed(() => props.index === -1)
 
@@ -299,37 +329,30 @@ const form = ref<any>({ type: 'simple', mode: 'and', rules: [{}], invert: false,
 const seq = ref(0)
 
 let original: Record<string, unknown> = {}
+const tlsOptions = ['tls_fragment', 'tls_record_fragment', 'tls_spoof', 'tls_spoof_method', 'tls_fragment_fallback_delay']
+const inputs: Record<string, string[]> = {
+  route: ['outbound', ...tlsOptions],
+  'route-options': ['override_address', 'override_port', 'udp_connect', 'udp_disable_domain_unmapping', 'udp_timeout', ...tlsOptions],
+  reject: ['method', 'no_drop'],
+  sniff: ['sniffer', 'timeout'],
+  resolve: ['server', 'strategy', 'timeout', 'rewrite_ttl', 'client_subnet', 'disable_cache', 'disable_optimistic_cache'],
+}
+const preserved = computed(() => {
+  const action = form.value.action
+  const visible = inputs[action] ?? []
+  return Object.keys(ruleOptions(original, action)).filter(key => !visible.includes(key))
+})
 
-function init() {
-  if (props.index !== -1) {
-    const newData = JSON.parse(props.data)
-    if (newData.type === 'logical') {
-      form.value = newData
-    } else {
-      const f: any = { type: 'simple', mode: 'and', rules: <rule[]>[{}] }
-      Object.keys(newData).forEach((key) => {
-        if (key === 'type') return
-        if (actionKeys.includes(key)) {
-          f[key] = newData[key]
-        } else {
-          f.rules[0][key] = newData[key]
-        }
-      })
-      form.value = f
-    }
-    form.value.action ||= 'route'
-  } else {
-    form.value = {
-      type: 'simple',
-      mode: 'and',
-      rules: <rule[]>[{}],
-      invert: false,
-      action: 'route',
-      outbound: props.outTags[0] ?? 'direct',
-    }
-  }
-  original = isNew.value ? {} : { ...form.value }
+function applyJson(data: Record<string, unknown>) {
+  form.value = ruleForm(data, actionKeys)
+  original = { ...form.value }
   seq.value++
+}
+
+const ruleName = ref('')
+function init() {
+  ruleName.value = props.name ?? ''
+  applyJson(isNew.value ? { action: 'route', outbound: props.outTags[0] ?? 'direct' } : JSON.parse(props.data))
 }
 watch(() => props.open, (v) => { if (v) init() })
 
@@ -416,7 +439,7 @@ function addCondition(r: any) {
   addMatcherKey(r, r.domain_suffix === undefined ? 'domain_suffix' : free[0])
 }
 
-const csvGet = (r: any, k: string): string => (Array.isArray(r[k]) ? r[k].join('\n') : '')
+const csvGet = (r: any, k: string): string => asList(r[k]).join('\n')
 
 // One entry per line is how these lists are pasted, and the single-line input
 // silently ate the newlines (the HTML value sanitiser strips them), collapsing a
@@ -438,11 +461,27 @@ const rowsFor = (r: any, k: string): number =>
   Math.min(Math.max((Array.isArray(r[k]) ? r[k].length : 0) + 1, 2), 12)
 
 // ---- save ----
-function saveChanges() {
+function buildRule() {
   let newRule = <any>{
     ...ruleOptions(original, form.value.action),
     action: form.value.action,
     invert: form.value.invert ? form.value.invert : undefined,
+  }
+
+  if (newRule.action === 'route' || newRule.action === 'route-options') {
+    newRule.tls_fragment = form.value.tls_fragment ? true : undefined
+    newRule.tls_fragment_fallback_delay =
+      form.value.tls_fragment && form.value.tls_fragment_fallback_delay?.length > 0
+        ? form.value.tls_fragment_fallback_delay
+        : undefined
+    newRule.tls_record_fragment = form.value.tls_record_fragment ? true : undefined
+    newRule.tls_spoof = form.value.tls_spoof?.length > 0 ? form.value.tls_spoof : undefined
+    // The method describes how the forged segment is rejected, so it says
+    // nothing without a spoof to reject.
+    newRule.tls_spoof_method =
+      form.value.tls_spoof?.length > 0 && form.value.tls_spoof_method?.length > 0
+        ? form.value.tls_spoof_method
+        : undefined
   }
 
   // Filter action data
@@ -456,19 +495,6 @@ function saveChanges() {
       newRule.udp_disable_domain_unmapping = form.value.udp_disable_domain_unmapping ? true : undefined
       newRule.udp_connect = form.value.udp_connect ? true : undefined
       newRule.udp_timeout = form.value.udp_timeout?.length > 0 ? form.value.udp_timeout : undefined
-      newRule.tls_fragment = form.value.tls_fragment ? true : undefined
-      newRule.tls_fragment_fallback_delay =
-        form.value.tls_fragment && form.value.tls_fragment_fallback_delay?.length > 0
-          ? form.value.tls_fragment_fallback_delay
-          : undefined
-      newRule.tls_record_fragment = form.value.tls_record_fragment ? true : undefined
-      newRule.tls_spoof = form.value.tls_spoof?.length > 0 ? form.value.tls_spoof : undefined
-      // The method describes how the forged segment is rejected, so it says
-      // nothing without a spoof to reject.
-      newRule.tls_spoof_method =
-        form.value.tls_spoof?.length > 0 && form.value.tls_spoof_method?.length > 0
-          ? form.value.tls_spoof_method
-          : undefined
       break
     case 'reject':
       newRule.method = form.value.method?.length > 0 ? form.value.method : undefined
@@ -481,6 +507,11 @@ function saveChanges() {
     case 'resolve':
       newRule.strategy = form.value.strategy?.length > 0 ? form.value.strategy : undefined
       newRule.server = form.value.server?.length > 0 ? form.value.server : undefined
+      newRule.timeout = form.value.timeout || undefined
+      newRule.rewrite_ttl = typeof form.value.rewrite_ttl === 'number' ? form.value.rewrite_ttl : undefined
+      newRule.client_subnet = form.value.client_subnet || undefined
+      newRule.disable_cache = form.value.disable_cache || undefined
+      newRule.disable_optimistic_cache = form.value.disable_optimistic_cache || undefined
       break
   }
 
@@ -492,6 +523,10 @@ function saveChanges() {
     newRule.mode = form.value.mode
     newRule.rules = form.value.rules
   }
-  emit('save', newRule)
+  return newRule
+}
+
+function saveChanges() {
+  emit('save', buildRule(), ruleName.value.trim())
 }
 </script>
