@@ -325,6 +325,18 @@ a single-row `new` or `edit`. Fetch anything else through the read endpoints, e.
 
 </details>
 
+### Sync WireGuard routes
+
+On the master, open **Endpoints → Sync WireGuard routes** and select the
+endpoints and nodes to update. Both panels must support this action. Use HTTPS
+with a trusted certificate or a configured certificate pin.
+
+Each side must already have a WireGuard endpoint with the same tag and one
+consecutive group of active route rules for that tag. The rules must match
+the same set of `auth_user` values and use only domain or `ip_cidr` destination
+conditions. The node replaces that group in place. Keys, addresses, peers and
+all other endpoint settings stay local. A change may restart the node's core.
+
 ### Access history
 
 Open **Access history** on the master to find recent TCP streams or UDP
@@ -332,6 +344,15 @@ associations, including closed connections. Combine user, destination substring,
 node, outbound and time filters. Times use the browser's time zone. Each row
 describes a routing decision. One connection can carry several requests and
 the destination may never respond.
+
+**Hide suspected health checks** is optional. Choose an exact domain (default
+`www.gstatic.com`). The filter hides TCP connections when the same named user
+reaches that host through different inbound tags within one second. It checks
+only matching rows, across nodes in the combined view. Combined counts cover
+the newest 2,000 matches before hiding. Selecting one node checks its full
+history and requires filter support on that node. Clear the checkbox to see
+all records again. Both APIs accept `hideHealthChecks=1&probeHost=probe.example`
+and return the visible `total` and the number of hidden rows in `hiddenHealthChecks`.
 
 Access history is off by default. Enable **Access history** in Settings on
 the master and on each node you want to query. Each enabled panel keeps up
@@ -348,6 +369,11 @@ The combined view pages through the newest 2,000 matches. Narrow the filters or
 select one node to browse further. The authenticated `api/accessRecords` endpoint
 aggregates enabled nodes. A token request to `apiv2/accessRecords` returns only
 that node's history.
+
+Click an outbound tag in a row to give it a display name. The table and filter
+show the alias alongside the original tag. Filters and routing still use the
+exact tag. Aliases are saved locally for this panel in your browser and survive
+history cleanup. Clear the name and save to remove an alias.
 
 ## Routing and DNS
 

@@ -16,7 +16,12 @@ func FillOutJson(i *model.Inbound, hostname string) error {
 	// Listeners with no client half at all: they either accept nothing from
 	// outside (direct, tun, redirect, tproxy) or dial out to reach their own
 	// edge (cloudflared).
-	case "direct", "tun", "redirect", "tproxy", "cloudflared":
+	//
+	// openvpn joins them, but with nothing stored at all: its client config
+	// is a generated .ovpn profile served by the subscription, never a
+	// sing-box outbound. jsonService already skips an inbound whose out_json
+	// is under 5 bytes, so the JSON subscription never sees it.
+	case "direct", "tun", "redirect", "tproxy", "cloudflared", "openvpn":
 		return nil
 	}
 	var outJson map[string]interface{}
@@ -42,7 +47,20 @@ func FillOutJson(i *model.Inbound, hostname string) error {
 
 	outJson["type"] = i.Type
 	outJson["tag"] = i.Tag
-	outJson["server"] = NormalizeHost(hostname)
+	// An address book supplies the actual subscription endpoints. Use its
+	// first usable host for the base snapshot when saving over loopback.
+	server := NormalizeHost(hostname)
+	if !LinkHostUsable(server) {
+		server = firstLinkHost(i.Addrs)
+		if server == "" {
+			prev, _ := outJson["server"].(string)
+			server = NormalizeHost(prev)
+		}
+		if !LinkHostUsable(server) {
+			return common.NewErrorf("inbound %s: no usable address for share links. Set an inbound address or the panel domain, or open the panel on a reachable address", i.Tag)
+		}
+	}
+	outJson["server"] = server
 	outJson["server_port"] = (*inbound)["listen_port"]
 
 	switch i.Type {
